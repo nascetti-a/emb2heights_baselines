@@ -166,10 +166,14 @@ class ImprovedCompositeLoss(nn.Module):
         loss_ssim = self.ssim(lc_pred, lc_target)
         loss_grad = self.gdl(lc_pred, lc_target)
 
-        # --- 3. Building-Specific Tversky Loss ---
-        build_pred = torch.relu(preds[:, 0, :, :])
-        build_target = targets[:, 0, :, :]
-        loss_tversky = self.tversky(build_pred, build_target)
+        # --- 3. Multi-Class Tversky Loss ---
+        # Apply Tversky to all three land cover channels to balance recall
+        t_build = self.tversky(torch.relu(preds[:, 0, :, :]), targets[:, 0, :, :])
+        t_veg = self.tversky(torch.relu(preds[:, 1, :, :]), targets[:, 1, :, :])
+        t_water = self.tversky(torch.relu(preds[:, 2, :, :]), targets[:, 2, :, :])
+
+        # Average the Tversky losses so no single class dominates the optimization
+        loss_tversky = (t_build + t_veg + t_water) / 3.0
 
         # --- 4. NEW: Height-Aware Building Masking ---
         # Apply a 5x penalty to height errors specifically where building ground truth > 10%
