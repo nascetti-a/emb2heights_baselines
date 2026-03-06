@@ -16,8 +16,8 @@ from core.dataset import GeoTesseraDataset, find_file_pairs, HEIGHT_NORM_CONSTAN
 # --- CONFIGURATION ---
 TEST_EMBEDDINGS_DIR = "../emb2heights/test/test_gee_emb/"
 TEST_TARGETS_DIR = "../emb2heights/test/test_patches_labels_10m/"
-MODEL_PATH = "unet_last.pth"
-OUTPUT_DIR = "./assessment_results/"
+MODEL_PATH = "./runs/unet_run01_adamw_tversky_3classes/unet_last.pth"
+OUTPUT_DIR = "./runs/unet_run01_adamw_tversky_3classes/assessment_results/"
 NUM_SAMPLES_VIZ = 10
 BATCH_SIZE = 1  # Keep at 1 for patch-wise assessment logic
 
