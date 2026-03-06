@@ -21,12 +21,13 @@ TEST_EMBEDDINGS_DIR = "../emb2heights/test/test_gee_emb/"
 TEST_TARGETS_DIR = "../emb2heights/test/test_patches_labels_10m/"
 
 BATCH_SIZE = 16
+WEIGHT_DECAY = 1e-4
 EPOCHS = 30
 LEARNING_RATE = 0.5e-4
 VAL_SPLIT = 0.2
 
 # Loss Weights: [MAE, SSIM, Gradient, Structure/Tversky]
-LAMBDAS = [1.0, 0.5, 0.5, 2.0]
+LAMBDAS = [1.0, 0.5, 0.1, 2.0]
 
 RANDOM_SEED = 42
 VIZ_OUTPUT_DIR = "./results_viz_unet"
@@ -114,8 +115,8 @@ def main():
 
     print("--- 2. Model Init ---")
     model = LightUNet(n_channels, n_classes).to(DEVICE)
-    optimizer = optim.Adam(model.parameters(), lr=LEARNING_RATE)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=5, verbose=True)
+    optimizer = optim.AdamW(model.parameters(), lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=2, verbose=True)
 
     # Load the Improved Loss Function
     criterion = ImprovedCompositeLoss(lambdas=LAMBDAS).to(DEVICE)
