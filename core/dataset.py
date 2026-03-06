@@ -8,24 +8,55 @@ from torch.utils.data import Dataset
 # Single Source of Truth for Height Scaling
 HEIGHT_NORM_CONSTANT = 30.0
 
-def find_file_pairs(emb_dir, tar_dir):
-    """Matches embedding TIFs with target label TIFs based on core ID."""
+
+def find_file_pairs(emb_dir, tar_dir, valid_prefixes=("gee_emb_", "tessera_emb_")):
+    """
+    Matches embedding TIFs with target label TIFs based on core ID.
+    Handles multiple different embedding file prefixes dynamically.
+    """
     pairs = []
-    emb_files = glob.glob(os.path.join(emb_dir, "**", "gee_emb_*.tif"), recursive=True)
 
-    for emb_file in emb_files:
-        filename = os.path.basename(emb_file)
-        if filename.startswith("gee_emb_"):
+    # Loop through each valid prefix to search the directory
+    for prefix in valid_prefixes:
+        # Create a specific search pattern for this prefix
+        search_pattern = os.path.join(emb_dir, "**", f"{prefix}*.tif")
+        emb_files = glob.glob(search_pattern, recursive=True)
+
+        for emb_file in emb_files:
+            filename = os.path.basename(emb_file)
             base_name = os.path.splitext(filename)[0]
-            core_id = base_name.replace("gee_emb_", "")
 
+            # Extract the core ID by removing the specific prefix we are currently checking
+            core_id = base_name.replace(prefix, "")
+
+            # Look for matching label files: label_ID_Region_Year.tif
             label_pattern = os.path.join(tar_dir, f"label_{core_id}_*.tif")
             matching_labels = glob.glob(label_pattern)
 
+            # Add all matches found
             for label_path in matching_labels:
                 pairs.append((emb_file, label_path))
 
     return pairs
+
+# def find_file_pairs(emb_dir, tar_dir):
+#     """Matches embedding TIFs with target label TIFs based on core ID."""
+#     pairs = []
+#     emb_files = glob.glob(os.path.join(emb_dir, "**", "gee_emb_*.tif"), recursive=True)
+#
+#     for emb_file in emb_files:
+#         filename = os.path.basename(emb_file)
+#         if filename.startswith("gee_emb_"):
+#             base_name = os.path.splitext(filename)[0]
+#             core_id = base_name.replace("gee_emb_", "")
+#
+#             label_pattern = os.path.join(tar_dir, f"label_{core_id}_*.tif")
+#             matching_labels = glob.glob(label_pattern)
+#
+#             for label_path in matching_labels:
+#                 pairs.append((emb_file, label_path))
+#
+#     return pairs
 
 
 class GeoTesseraDataset(Dataset):

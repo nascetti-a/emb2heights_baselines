@@ -13,7 +13,7 @@ from core.dataset import GeoTesseraDataset, find_file_pairs, HEIGHT_NORM_CONSTAN
 from core.losses import ImprovedCompositeLoss
 
 # --- 1. EXPERIMENT TRACKING ---
-EXPERIMENT_NAME = "unet_run01_adamw_tversky_3classes"
+EXPERIMENT_NAME = "unet_tessera_run01"
 BASE_DIR = "./runs"
 EXP_DIR = os.path.join(BASE_DIR, EXPERIMENT_NAME)
 VIZ_OUTPUT_DIR = os.path.join(EXP_DIR, "visualizations")
@@ -25,14 +25,14 @@ LOSS_CURVE_PATH = os.path.join(EXP_DIR, "loss_curve.png")
 CONFIG_LOG_PATH = os.path.join(EXP_DIR, "training_params.txt")
 
 # --- 2. CONFIGURATION ---
-TRAIN_EMBEDDINGS_DIR = "../emb2heights/data/gee_emb_aligned_v2"
+TRAIN_EMBEDDINGS_DIR = "../emb2heights/data/tessera_emb_aligned_v2"
 TRAIN_TARGETS_DIR = "../emb2heights/data/patches_labels_10m"
-TEST_EMBEDDINGS_DIR = "../emb2heights/test/test_gee_emb/"
+TEST_EMBEDDINGS_DIR = "../emb2heights/test/test_tessera_emb/"
 TEST_TARGETS_DIR = "../emb2heights/test/test_patches_labels_10m/"
 
 BATCH_SIZE = 16
 EPOCHS = 30
-LEARNING_RATE = 2e-4  # Lowered for stability
+LEARNING_RATE = 2e-4
 WEIGHT_DECAY = 1e-4  # L2 Regularization
 VAL_SPLIT = 0.2
 LAMBDAS = [1.0, 0.5, 0.5, 2.0]  # [MAE, SSIM, Gradient, Structure/Tversky]
