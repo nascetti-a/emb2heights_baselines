@@ -25,7 +25,7 @@ MODEL_PATH = "./runs/unet_run01_adamw_tversky_3classes/model_last.pth"
 OUTPUT_DIR = "./runs/unet_run01_adamw_tversky_3classes/assessment_results/"
 NUM_SAMPLES_VIZ = 10
 BATCH_SIZE = 1  # Keep at 1 for patch-wise assessment logic
-MODEL_TYPE = "auto"  # one of: auto, lightunet, only_decoder
+MODEL_TYPE = "auto"  # one of: auto, lightunet, only_decoder, decoder_residual
 PATCH_SIZE = 128
 MAX_SAMPLES = 0
 SAMPLE_TIMEOUT_SEC = 30.0
@@ -40,7 +40,7 @@ else:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Assess emb2heights baseline models")
-    parser.add_argument("--model-type", type=str, default=MODEL_TYPE, choices=["auto", "lightunet", "only_decoder", "decoder", "decoder_easy"])
+    parser.add_argument("--model-type", type=str, default=MODEL_TYPE, choices=["auto", "lightunet", "only_decoder", "decoder", "decoder_easy", "decoder_residual", "decoder_res", "decoder_deep", "res_decoder"])
     parser.add_argument("--model-path", type=str, default=MODEL_PATH)
     parser.add_argument("--test-embeddings-dir", type=str, default=TEST_EMBEDDINGS_DIR)
     parser.add_argument("--test-targets-dir", type=str, default=TEST_TARGETS_DIR)

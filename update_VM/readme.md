@@ -46,6 +46,7 @@ Dataset folders are passed via CLI flags (recommended), or left to script defaul
 * **Architecture**: selectable in `train.py` with `MODEL_TYPE`:
     * `lightunet`: lightweight encoder-decoder with skip connections.
     * `decoder`: transposed-convolution decoder ported from `Decoder_easy.py`.
+    * `decoder_residual`: deeper decoder with residual blocks + global embedding skip fusion (recommended for high-channel embeddings).
     * `auto`: picks `decoder` when input channels are 768, otherwise `lightunet`.
 * **Output**: A 4-channel tensor: `[0: % Building, 1: % Veg, 2: % Water, 3: Normalized Height]`.
 * **Composite Loss Function**:
@@ -81,7 +82,7 @@ python train.py \
 ```
 
 **`train.py` arguments**
-- `--model-type`: `auto` | `lightunet` | `decoder` (also accepts legacy `decoder_easy`)
+- `--model-type`: `auto` | `lightunet` | `decoder` | `decoder_residual` (also accepts legacy `decoder_easy` and aliases `decoder_res`, `decoder_deep`)
 - `--train-embeddings-dir`: path to training embedding `.tif` files
 - `--train-targets-dir`: path to training label `.tif` files
 - `--test-embeddings-dir`: path used for post-training visualization samples
@@ -115,7 +116,7 @@ python assess.py \
 ```
 
 **`assess.py` arguments**
-- `--model-type`: `auto` | `lightunet` | `decoder` (also accepts legacy `decoder_easy`)
+- `--model-type`: `auto` | `lightunet` | `decoder` | `decoder_residual` (also accepts legacy `decoder_easy` and aliases `decoder_res`, `decoder_deep`)
 - `--model-path`: checkpoint `.pth` path
 - `--test-embeddings-dir`: path to evaluation embeddings
 - `--test-targets-dir`: path to evaluation labels
