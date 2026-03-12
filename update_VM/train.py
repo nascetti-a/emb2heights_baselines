@@ -12,11 +12,11 @@ from tqdm.auto import tqdm
 
 # --- IMPORT FROM CORE MODULES ---
 from core.model import build_model
-from core.dataset import GeoTesseraDataset, find_file_pairs, HEIGHT_NORM_CONSTANT
+from core.dataset import PixelEmbeddingDataset, LatentTokenDataset, find_file_pairs, HEIGHT_NORM_CONSTANT
 from core.losses import ImprovedCompositeLoss
 
 # --- 1. EXPERIMENT TRACKING ---
-EXPERIMENT_NAME = "unet_tessera_run01"
+EXPERIMENT_NAME = "terramid_run02/"
 BASE_DIR = "./runs"
 EXP_DIR = os.path.join(BASE_DIR, EXPERIMENT_NAME)
 VIZ_OUTPUT_DIR = os.path.join(EXP_DIR, "visualizations")
@@ -28,13 +28,13 @@ LOSS_CURVE_PATH = os.path.join(EXP_DIR, "loss_curve.png")
 CONFIG_LOG_PATH = os.path.join(EXP_DIR, "training_params.txt")
 
 # --- 2. CONFIGURATION ---
-TRAIN_EMBEDDINGS_DIR = "../emb2heights/data/tessera_emb_aligned_v2"
-TRAIN_TARGETS_DIR = "../emb2heights/data/patches_labels_10m"
-TEST_EMBEDDINGS_DIR = "../emb2heights/test/test_tessera_emb/"
-TEST_TARGETS_DIR = "../emb2heights/test/test_patches_labels_10m/"
+# TRAIN_EMBEDDINGS_DIR = "../../emb2heights/data/gee_emb_aligned_v2/"
 
-BATCH_SIZE = 16
-PATCH_SIZE = 128
+TRAIN_EMBEDDINGS_DIR = "../../emb2heights/data/terramind_s2_emb/"
+TRAIN_TARGETS_DIR = "../../emb2heights/data/patches_labels_10m/"
+
+BATCH_SIZE = 32
+PATCH_SIZE = 256
 EPOCHS = 30
 LEARNING_RATE = 2e-4
 WEIGHT_DECAY = 1e-4  # L2 Regularization
@@ -72,8 +72,6 @@ def save_experiment_config():
         f.write(f"MODEL_TYPE: {MODEL_TYPE}\n")
         f.write(f"TRAIN_EMBEDDINGS_DIR: {TRAIN_EMBEDDINGS_DIR}\n")
         f.write(f"TRAIN_TARGETS_DIR: {TRAIN_TARGETS_DIR}\n")
-        f.write(f"TEST_EMBEDDINGS_DIR: {TEST_EMBEDDINGS_DIR}\n")
-        f.write(f"TEST_TARGETS_DIR: {TEST_TARGETS_DIR}\n")
         f.write(f"VAL_SPLIT: {VAL_SPLIT}\n")
         f.write(f"OPTIMIZER: AdamW\n")
         f.write(f"SCHEDULER: ReduceLROnPlateau (factor=0.5, patience=2)\n")
@@ -87,21 +85,12 @@ def parse_args():
     parser.add_argument("--output-dir", type=str, default=BASE_DIR)
     parser.add_argument("--train-embeddings-dir", type=str, default=TRAIN_EMBEDDINGS_DIR)
     parser.add_argument("--train-targets-dir", type=str, default=TRAIN_TARGETS_DIR)
-    parser.add_argument("--test-embeddings-dir", type=str, default=TEST_EMBEDDINGS_DIR)
-    parser.add_argument("--test-targets-dir", type=str, default=TEST_TARGETS_DIR)
     parser.add_argument("--experiment-name", type=str, default=EXPERIMENT_NAME)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--patch-size", type=int, default=PATCH_SIZE)
     parser.add_argument("--epochs", type=int, default=EPOCHS)
     return parser.parse_args()
 
-
-def align_target_to_output(target_batch, output_batch):
-    target_h, target_w = target_batch.shape[-2:]
-    out_h, out_w = output_batch.shape[-2:]
-    if (target_h, target_w) == (out_h, out_w):
-        return target_batch
-    return F.interpolate(target_batch, size=(out_h, out_w), mode='bilinear', align_corners=False)
 
 
 def visualize_results(model, dataset, num_samples=3):
@@ -145,7 +134,7 @@ def visualize_results(model, dataset, num_samples=3):
 def main():
     global BASE_DIR, EXPERIMENT_NAME, EXP_DIR, VIZ_OUTPUT_DIR
     global BEST_MODEL_PATH, LAST_MODEL_PATH, LOSS_CURVE_PATH, CONFIG_LOG_PATH
-    global TRAIN_EMBEDDINGS_DIR, TRAIN_TARGETS_DIR, TEST_EMBEDDINGS_DIR, TEST_TARGETS_DIR
+    global TRAIN_EMBEDDINGS_DIR, TRAIN_TARGETS_DIR, TEST_TARGETS_DIR
     global MODEL_TYPE, EPOCHS, BATCH_SIZE, PATCH_SIZE
 
     args = parse_args()
@@ -153,8 +142,6 @@ def main():
     BASE_DIR = args.output_dir
     TRAIN_EMBEDDINGS_DIR = args.train_embeddings_dir
     TRAIN_TARGETS_DIR = args.train_targets_dir
-    TEST_EMBEDDINGS_DIR = args.test_embeddings_dir
-    TEST_TARGETS_DIR = args.test_targets_dir
     EXPERIMENT_NAME = args.experiment_name
     BATCH_SIZE = args.batch_size
     PATCH_SIZE = args.patch_size
@@ -162,7 +149,7 @@ def main():
 
     EXP_DIR = os.path.join(BASE_DIR, EXPERIMENT_NAME)
     VIZ_OUTPUT_DIR = os.path.join(EXP_DIR, "visualizations")
-    BEST_MODEL_PATH = os.path.join(EXP_DIR, "model_best.pth")
+    BEST_MODEL_PATH = os.path.join(EXP_DIR, "model_best_e1.pth")
     LAST_MODEL_PATH = os.path.join(EXP_DIR, "model_last.pth")
     LOSS_CURVE_PATH = os.path.join(EXP_DIR, "loss_curve.png")
     CONFIG_LOG_PATH = os.path.join(EXP_DIR, "training_params.txt")
@@ -181,22 +168,18 @@ def main():
     train_pairs, val_pairs = train_test_split(
         all_train_pairs, test_size=VAL_SPLIT, random_state=RANDOM_SEED
     )
-    test_pairs = find_file_pairs(TEST_EMBEDDINGS_DIR, TEST_TARGETS_DIR)
-    if len(test_pairs) == 0:
-        raise ValueError(
-            "No test (embedding, label) pairs found. "
-            f"test_embeddings_dir='{TEST_EMBEDDINGS_DIR}', "
-            f"test_targets_dir='{TEST_TARGETS_DIR}'. "
-            "Check filename conventions and directory paths."
-        )
 
-    train_ds = GeoTesseraDataset(train_pairs, patch_size=PATCH_SIZE, is_train=True)
-    val_ds = GeoTesseraDataset(val_pairs, patch_size=PATCH_SIZE, is_train=False)
-    test_ds = GeoTesseraDataset(test_pairs, patch_size=PATCH_SIZE, is_train=False)
+        # In train.py:
+    if MODEL_TYPE == "lightunet":
+        train_ds = PixelEmbeddingDataset(train_pairs, patch_size=PATCH_SIZE, is_train=True)
+        val_ds = PixelEmbeddingDataset(val_pairs, patch_size=PATCH_SIZE, is_train=False)
+    else:
+        # For the decoders (TerraMind/Thor)
+        train_ds = LatentTokenDataset(train_pairs, patch_size=PATCH_SIZE, scale_factor=16, is_train=True)
+        val_ds = LatentTokenDataset(val_pairs, patch_size=PATCH_SIZE, scale_factor=16, is_train=False)
 
     train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=2)
     val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=BATCH_SIZE, shuffle=False)
 
     sample_img, _ = train_ds[0]
     n_channels, n_classes = sample_img.shape[0], 4
@@ -229,7 +212,6 @@ def main():
             imgs, targets = imgs.to(DEVICE), targets.to(DEVICE)
             optimizer.zero_grad()
             outputs = model(imgs)
-            targets = align_target_to_output(targets, outputs)
 
             loss, _, _, _, _ = criterion(outputs, targets)
             loss.backward()
@@ -257,7 +239,6 @@ def main():
             for imgs, targets in val_pbar:
                 imgs, targets = imgs.to(DEVICE), targets.to(DEVICE)
                 outputs = model(imgs)
-                targets = align_target_to_output(targets, outputs)
 
                 loss, l_mae, l_ssim, l_grad, l_tversky = criterion(outputs, targets)
                 val_running_loss += loss.item() * imgs.size(0)
@@ -296,10 +277,6 @@ def main():
     plt.legend()
     plt.savefig(LOSS_CURVE_PATH)
     plt.close()
-
-    model.load_state_dict(torch.load(BEST_MODEL_PATH, map_location=DEVICE))
-    visualize_results(model, test_ds, num_samples=5)
-
 
 if __name__ == "__main__":
     main()

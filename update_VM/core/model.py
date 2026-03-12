@@ -1,8 +1,15 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+
+
+# ==========================================
+# 1. LIGHT UNET COMPONENTS (Original)
+# ==========================================
 
 class DoubleConv(nn.Module):
     """(convolution => [BN] => ReLU) * 2"""
+
     def __init__(self, in_channels, out_channels):
         super().__init__()
         self.double_conv = nn.Sequential(
@@ -23,6 +30,7 @@ class UpsampleBlock(nn.Module):
     Bilinear Upsampling + Convolution.
     Smoother than PixelShuffle/TransposeConv, avoids checkerboard artifacts.
     """
+
     def __init__(self, in_channels, out_channels):
         super().__init__()
         self.upsample = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=True)
@@ -83,34 +91,71 @@ class LightUNet(nn.Module):
         return logits
 
 
-class DecoderEasy(nn.Module):
+# ==========================================
+# 2. M2-OPTIMIZED DECODER COMPONENTS
+# ==========================================
+
+class DecoderEasyM2(nn.Module):
+    """Fast, lightweight decoder avoiding ConvTranspose2d."""
+
     def __init__(self, in_channels=768, out_channels=4):
         super().__init__()
-        self.model = nn.Sequential(
-            nn.ConvTranspose2d(in_channels, 256, kernel_size=4, stride=2, padding=1),
+        self.proj = nn.Sequential(
+            nn.Conv2d(in_channels, 256, kernel_size=1, bias=False),
             nn.BatchNorm2d(256),
-            nn.ReLU(inplace=True),
-            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(inplace=True)
+        )
+
+        self.up1 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False),
+            nn.Conv2d(256, 128, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(128),
-            nn.ReLU(inplace=True),
-            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(inplace=True)
+        )
+
+        self.up2 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False),
+            nn.Conv2d(128, 64, kernel_size=3, padding=1, bias=False),
             nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
-            nn.ConvTranspose2d(64, out_channels, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(inplace=True)
+        )
+
+        self.up3 = nn.Sequential(
+            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False),
+            nn.Conv2d(64, out_channels, kernel_size=3, padding=1)
         )
 
     def forward(self, x):
-        return self.model(x)
+        x = self.proj(x)
+        x = self.up1(x)
+        x = self.up2(x)
+        return self.up3(x)
 
 
-class ResidualConvBlock(nn.Module):
+class DepthwiseSeparableConv(nn.Module):
+    """M2-Optimized Convolution: Computes spatial and channel features separately."""
+
     def __init__(self, in_channels, out_channels):
         super().__init__()
-        self.conv1 = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
-        self.bn1 = nn.BatchNorm2d(out_channels)
+        self.depthwise = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1, groups=in_channels, bias=False)
+        self.pointwise = nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False)
+        self.bn = nn.BatchNorm2d(out_channels)
+
+    def forward(self, x):
+        x = self.depthwise(x)
+        x = self.pointwise(x)
+        return self.bn(x)
+
+
+class ResidualBlockM2(nn.Module):
+    """Lightweight residual block using Depthwise-Separable Convolutions."""
+
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.conv1 = DepthwiseSeparableConv(in_channels, out_channels)
         self.act = nn.GELU()
-        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False)
-        self.bn2 = nn.BatchNorm2d(out_channels)
+        self.conv2 = DepthwiseSeparableConv(out_channels, out_channels)
+
         self.shortcut = (
             nn.Identity()
             if in_channels == out_channels
@@ -123,21 +168,20 @@ class ResidualConvBlock(nn.Module):
     def forward(self, x):
         residual = self.shortcut(x)
         x = self.conv1(x)
-        x = self.bn1(x)
         x = self.act(x)
         x = self.conv2(x)
-        x = self.bn2(x)
         x = x + residual
         return self.act(x)
 
 
-class UpsampleFusionBlock(nn.Module):
+class UpsampleFusionBlockM2(nn.Module):
+    """Hardware-accelerated upsampling with M2-friendly projections."""
+
     def __init__(self, in_channels, out_channels, skip_channels):
         super().__init__()
         self.upsample = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False)
         self.up_proj = nn.Sequential(
-            nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            DepthwiseSeparableConv(in_channels, out_channels),
             nn.GELU(),
         )
         self.skip_proj = nn.Sequential(
@@ -145,25 +189,22 @@ class UpsampleFusionBlock(nn.Module):
             nn.BatchNorm2d(out_channels),
             nn.GELU(),
         )
-        self.fuse = ResidualConvBlock(out_channels * 2, out_channels)
+        self.fuse = ResidualBlockM2(out_channels * 2, out_channels)
 
     def forward(self, x, skip):
         x = self.upsample(x)
         x = self.up_proj(x)
 
         if skip.shape[-2:] != x.shape[-2:]:
-            skip = nn.functional.interpolate(skip, size=x.shape[-2:], mode='bilinear', align_corners=False)
+            skip = F.interpolate(skip, size=x.shape[-2:], mode='bilinear', align_corners=False)
         skip = self.skip_proj(skip)
 
         x = torch.cat([x, skip], dim=1)
         return self.fuse(x)
 
 
-class DecoderResidual(nn.Module):
-    """
-    Deeper embedding decoder with residual blocks and global skip fusion.
-    Designed for low-resolution, high-channel embeddings (e.g. C=768).
-    """
+class DecoderResidualM2(nn.Module):
+    """Fully M2-Optimized deeper embedding decoder."""
 
     def __init__(self, in_channels=768, out_channels=4, widths=(320, 256, 192, 128, 96), dropout=0.1):
         super().__init__()
@@ -174,7 +215,7 @@ class DecoderResidual(nn.Module):
             nn.Conv2d(in_channels, widths[0], kernel_size=1, bias=False),
             nn.BatchNorm2d(widths[0]),
             nn.GELU(),
-            ResidualConvBlock(widths[0], widths[0]),
+            ResidualBlockM2(widths[0], widths[0]),
         )
 
         self.global_skip = nn.Sequential(
@@ -183,16 +224,15 @@ class DecoderResidual(nn.Module):
             nn.GELU(),
         )
 
-        self.up1 = UpsampleFusionBlock(widths[0], widths[1], widths[-1])
-        self.up2 = UpsampleFusionBlock(widths[1], widths[2], widths[-1])
-        self.up3 = UpsampleFusionBlock(widths[2], widths[3], widths[-1])
-        self.up4 = UpsampleFusionBlock(widths[3], widths[4], widths[-1])
+        self.up1 = UpsampleFusionBlockM2(widths[0], widths[1], widths[-1])
+        self.up2 = UpsampleFusionBlockM2(widths[1], widths[2], widths[-1])
+        self.up3 = UpsampleFusionBlockM2(widths[2], widths[3], widths[-1])
+        self.up4 = UpsampleFusionBlockM2(widths[3], widths[4], widths[-1])
 
         self.head = nn.Sequential(
-            ResidualConvBlock(widths[4], widths[4]),
+            ResidualBlockM2(widths[4], widths[4]),
             nn.Dropout2d(p=dropout),
-            nn.Conv2d(widths[4], 64, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(64),
+            DepthwiseSeparableConv(widths[4], 64),
             nn.GELU(),
             nn.Conv2d(64, out_channels, kernel_size=1),
         )
@@ -207,14 +247,99 @@ class DecoderResidual(nn.Module):
         return self.head(x)
 
 
+# ==========================================
+# 3. MODEL BUILDER
+# ==========================================
+
 def infer_model_type(n_channels):
     if n_channels == 768:
         return "only_decoder"
     return "lightunet"
 
 
+import torch
+import torch.nn as nn
+
+
+class DepthwiseSeparableConv(nn.Module):
+    """M2-Optimized Convolution: Computes spatial and channel features separately."""
+
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.depthwise = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1, groups=in_channels, bias=False)
+        self.pointwise = nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False)
+        self.bn = nn.BatchNorm2d(out_channels)
+        self.act = nn.GELU()
+
+    def forward(self, x):
+        x = self.depthwise(x)
+        x = self.pointwise(x)
+        x = self.bn(x)
+        return self.act(x)
+
+
+import torch
+import torch.nn as nn
+
+
+class StandardUpsampleBlock(nn.Module):
+    """
+    Uses standard dense convolutions.
+    Blazingly fast on Apple Silicon MPS, unlike grouped/depthwise convs.
+    """
+
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.up = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False)
+        # Standard 3x3 convolution (groups=1) which the M2 GPU loves
+        self.conv = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.bn = nn.BatchNorm2d(out_channels)
+        self.act = nn.GELU()
+
+    def forward(self, x):
+        x = self.up(x)
+        x = self.conv(x)
+        x = self.bn(x)
+        return self.act(x)
+
+
+class EfficientDecoder256Fast(nn.Module):
+    """
+    High-speed, memory-safe decoder for 16x16 -> 256x256 upsampling on M2 Max.
+    """
+
+    def __init__(self, in_channels=768, out_channels=4):
+        super().__init__()
+
+        # THE SQUEEZE: 768 -> 256 at 16x16 resolution. (Prevents memory blowup)
+        self.bottleneck = nn.Sequential(
+            nn.Conv2d(in_channels, 256, kernel_size=1, bias=False),
+            nn.BatchNorm2d(256),
+            nn.GELU()
+        )
+
+        # PROGRESSIVE UPSAMPLING: Halving channels as resolution doubles.
+        self.up1 = StandardUpsampleBlock(256, 128)  # 16x16   -> 32x32
+        self.up2 = StandardUpsampleBlock(128, 64)  # 32x32   -> 64x64
+        self.up3 = StandardUpsampleBlock(64, 32)  # 64x64   -> 128x128
+        self.up4 = StandardUpsampleBlock(32, 16)  # 128x128 -> 256x256
+
+        # PREDICTION HEAD
+        self.head = nn.Conv2d(16, out_channels, kernel_size=3, padding=1)
+
+    def forward(self, x):
+        x = self.bottleneck(x)
+        x = self.up1(x)
+        x = self.up2(x)
+        x = self.up3(x)
+        x = self.up4(x)
+        return self.head(x)
+
+
 def build_model(model_type, n_channels, n_classes):
     selected = model_type.lower()
+
+    # Map old aliases to the new architectures
     if selected in {"decoder", "decoder_easy"}:
         selected = "only_decoder"
     if selected in {"decoder_res", "decoder_residual", "decoder_deep", "res_decoder"}:
@@ -225,9 +350,9 @@ def build_model(model_type, n_channels, n_classes):
     if selected == "lightunet":
         return LightUNet(n_channels, n_classes), selected
     if selected == "only_decoder":
-        return DecoderEasy(in_channels=n_channels, out_channels=n_classes), selected
+        return DecoderEasyM2(in_channels=n_channels, out_channels=n_classes), selected
     if selected == "decoder_residual":
-        return DecoderResidual(in_channels=n_channels, out_channels=n_classes), selected
+        return EfficientDecoder256Fast(in_channels=n_channels, out_channels=n_classes), selected
 
     raise ValueError(
         f"Unknown model_type '{model_type}'. Use one of: auto, lightunet, only_decoder, decoder_residual"
