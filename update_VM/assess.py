@@ -22,9 +22,13 @@ TEST_TARGETS_DIR = "../../emb2heights/test/test_patches_labels_10m/"
 PREDICTIONS_DIR = os.path.join(EXP_DIR, "predictions")
 OUTPUT_DIR = os.path.join(EXP_DIR, "assessment_results")
 
-HEIGHT_NORM_CONSTANT = 30.0
 NUM_SAMPLES_VIZ = 10
 MAX_SAMPLES = 0
+VIZ_MAX_HEIGHT = 30.0  # Used only to clamp the visual colorbar consistently
+
+# --- CHALLENGE SCORING CONSTANTS ---
+BUILD_RMSE_RANGE_MAX = 2.5
+VEG_RMSE_RANGE_MAX = 4.2
 
 
 def parse_args():
@@ -82,6 +86,12 @@ def compute_class_ious(preds, targets, background_threshold=0.1):
         union = np.logical_or(p_mask, t_mask).sum()
         ious.append((intersection + 1e-6) / (union + 1e-6))
     return ious
+
+
+def rmse_to_score(rmse_value, max_range):
+    """Converts a raw RMSE value into a 0.0 to 1.0 score for challenge ranking."""
+    normalized = np.clip(rmse_value / max_range, 0.0, 1.0)
+    return float(1.0 - normalized)
 
 
 def save_violin_plots(metrics_dict, output_path):
@@ -142,7 +152,6 @@ def save_height_scatter_plots(all_true, all_pred, output_path):
 def main():
     args = parse_args()
 
-    # Dynamically resolve paths if experiment name is overridden via command line
     exp_dir = os.path.join(args.base_dir, args.experiment_name)
     predictions_dir = args.predictions_dir if args.predictions_dir != PREDICTIONS_DIR else os.path.join(exp_dir,
                                                                                                         "predictions")
@@ -179,18 +188,17 @@ def main():
 
     eval_pbar = tqdm(matched_pairs, desc="Assessing")
     for pred_path, tar_path, core_id in eval_pbar:
+        # Load Prediction (Now fully in physical units: meters)
         with rasterio.open(pred_path) as src:
             p = src.read().astype(np.float32)
             p = np.nan_to_num(p)
 
+        # Load Ground Truth Label (Already fully in physical units: meters)
         with rasterio.open(tar_path) as src:
             t = src.read().astype(np.float32)
             t = np.nan_to_num(t)
 
         assert p.shape == t.shape, f"Critical Shape Mismatch: Pred {p.shape} != Target {t.shape} for ID {core_id}."
-
-        p[3] = p[3] * HEIGHT_NORM_CONSTANT
-        t[3] = t[3] * HEIGHT_NORM_CONSTANT
 
         iou_b, iou_v, iou_w = compute_class_ious(p, t)
         metrics["iou_build"].append(iou_b)
@@ -219,13 +227,41 @@ def main():
 
         del p, t, m_build, m_veg
 
+    # --- CALCULATE CHALLENGE SCORING METRICS ---
+    iou_build_mean = float(np.mean(metrics["iou_build"])) if metrics["iou_build"] else 0.0
+    iou_veg_mean = float(np.mean(metrics["iou_veg"])) if metrics["iou_veg"] else 0.0
+    iou_water_mean = float(np.mean(metrics["iou_water"])) if metrics["iou_water"] else 0.0
+
+    # If missing height predictions entirely, assign the max penalty RMSE
+    rmse_build_mean = float(np.mean(metrics["rmse_h_build"])) if metrics["rmse_h_build"] else BUILD_RMSE_RANGE_MAX
+    rmse_veg_mean = float(np.mean(metrics["rmse_h_veg"])) if metrics["rmse_h_veg"] else VEG_RMSE_RANGE_MAX
+
+    score_rmse_build = rmse_to_score(rmse_build_mean, BUILD_RMSE_RANGE_MAX)
+    score_rmse_veg = rmse_to_score(rmse_veg_mean, VEG_RMSE_RANGE_MAX)
+
+    final_score = (
+            0.25 * iou_build_mean
+            + 0.15 * iou_water_mean
+            + 0.15 * iou_veg_mean
+            + 0.25 * score_rmse_build
+            + 0.20 * score_rmse_veg
+    )
+
     summary_text = (
         "--- FINAL TEST SET ASSESSMENT ---\n"
-        f"mIoU Building:         {np.mean(metrics['iou_build']):.4f}\n"
-        f"mIoU Vegetation:       {np.mean(metrics['iou_veg']):.4f}\n"
-        f"mIoU Water:            {np.mean(metrics['iou_water']):.4f}\n"
-        f"RMSE Height (Build):   {np.mean(metrics['rmse_h_build']):.4f} m\n"
-        f"RMSE Height (Veg):     {np.mean(metrics['rmse_h_veg']):.4f} m\n"
+        f"Pairs assessed:                    {len(matched_pairs)}\n"
+        f"mIoU Building:                     {iou_build_mean:.4f}\n"
+        f"mIoU Vegetation:                   {iou_veg_mean:.4f}\n"
+        f"mIoU Water:                        {iou_water_mean:.4f}\n"
+        f"RMSE Height (Build):               {rmse_build_mean:.4f} m\n"
+        f"RMSE Height (Veg):                 {rmse_veg_mean:.4f} m\n"
+        f"RMSE->Score Build (1-rmse/2.3355): {score_rmse_build:.4f}\n"
+        f"RMSE->Score Veg (1-rmse/4.1088):   {score_rmse_veg:.4f}\n"
+        "\n"
+        "Final weighted score =\n"
+        "  0.25*mIoU_build + 0.15*mIoU_water + 0.15*mIoU_veg + "
+        "0.25*score_rmse_build + 0.20*score_rmse_veg\n"
+        f"Final weighted score:              {final_score:.4f}\n"
     )
     print(summary_text)
 
@@ -259,9 +295,6 @@ def main():
         with rasterio.open(tar_path) as src:
             true_np = src.read()
 
-        out_t[3] = out_t[3] * HEIGHT_NORM_CONSTANT
-        true_np[3] = true_np[3] * HEIGHT_NORM_CONSTANT
-
         p_iou_b, p_iou_v, p_iou_w = compute_class_ious(out_t, true_np)
         m_b, _, _ = get_categorical_masks(true_np[:3])
         p_rmse_hb = np.sqrt(np.mean((out_t[3][m_b] - true_np[3][m_b]) ** 2)) if np.any(m_b) else 0.0
@@ -274,7 +307,7 @@ def main():
         axes[1, 0].set_title("Pred RGB")
 
         for c in range(4):
-            vmin, vmax = (0, 1) if c < 3 else (0, HEIGHT_NORM_CONSTANT)
+            vmin, vmax = (0, 1) if c < 3 else (0, VIZ_MAX_HEIGHT)
             im_t = axes[0, c + 1].imshow(true_np[c], cmap='viridis', vmin=vmin, vmax=vmax)
             im_p = axes[1, c + 1].imshow(out_t[c], cmap='viridis', vmin=vmin, vmax=vmax)
             plt.colorbar(im_p, ax=axes[1, c + 1], fraction=0.046, pad=0.04)

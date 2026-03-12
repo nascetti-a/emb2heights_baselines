@@ -30,7 +30,7 @@ CONFIG_LOG_PATH = os.path.join(EXP_DIR, "training_params.txt")
 # --- 2. CONFIGURATION ---
 # TRAIN_EMBEDDINGS_DIR = "../../emb2heights/data/gee_emb_aligned_v2/"
 
-TRAIN_EMBEDDINGS_DIR = "../../emb2heights/data/terramind_s2_emb/"
+TRAIN_EMBEDDINGS_DIR = "../../emb2heights/data/gee_emb_aligned_v2"
 TRAIN_TARGETS_DIR = "../../emb2heights/data/patches_labels_10m/"
 
 BATCH_SIZE = 32
@@ -41,7 +41,7 @@ WEIGHT_DECAY = 1e-4  # L2 Regularization
 VAL_SPLIT = 0.2
 LAMBDAS = [1.0, 0.5, 0.5, 2.0]  # [MAE, SSIM, Gradient, Structure/Tversky]
 RANDOM_SEED = 42
-MODEL_TYPE = "auto"  # one of: auto, lightunet, only_decoder, decoder_residual
+MODEL_TYPE = "auto"  # one of: auto, lightunet, decoder_residual
 
 if torch.cuda.is_available():
     DEVICE = torch.device("cuda")
@@ -81,7 +81,7 @@ def save_experiment_config():
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Train emb2heights baseline models")
-    parser.add_argument("--model-type", type=str, default=MODEL_TYPE, choices=["auto", "lightunet", "only_decoder", "decoder", "decoder_easy", "decoder_residual", "decoder_res", "decoder_deep", "res_decoder"])
+    parser.add_argument("--model-type", type=str, default=MODEL_TYPE, choices=["auto", "lightunet", "decoder_residual"])
     parser.add_argument("--output-dir", type=str, default=BASE_DIR)
     parser.add_argument("--train-embeddings-dir", type=str, default=TRAIN_EMBEDDINGS_DIR)
     parser.add_argument("--train-targets-dir", type=str, default=TRAIN_TARGETS_DIR)

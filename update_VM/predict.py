@@ -7,10 +7,11 @@ from tqdm.auto import tqdm
 
 # --- IMPORT FROM CORE MODULES ---
 from core.model import build_model
-from core.dataset import PixelEmbeddingDataset, LatentTokenDataset, find_file_pairs, _normalize_core_id
+from core.dataset import PixelEmbeddingDataset, LatentTokenDataset, find_file_pairs, _normalize_core_id, \
+    HEIGHT_NORM_CONSTANT
 
 # --- EXPERIMENT TRACKING ---
-EXPERIMENT_NAME = "terramind_decoder_run01/"
+EXPERIMENT_NAME = "terramind_decoder_run01"
 BASE_DIR = "./runs"
 EXP_DIR = os.path.join(BASE_DIR, EXPERIMENT_NAME)
 
@@ -49,7 +50,6 @@ def parse_args():
 def main():
     args = parse_args()
 
-    # Dynamically resolve paths if experiment name is overridden via command line
     exp_dir = os.path.join(args.base_dir, args.experiment_name)
     model_path = args.model_path if args.model_path != MODEL_PATH else os.path.join(exp_dir, "model_best_e1.pth")
     predictions_dir = args.predictions_dir if args.predictions_dir != PREDICTIONS_DIR else os.path.join(exp_dir,
@@ -84,6 +84,10 @@ def main():
 
             output_batch = model(img_batch)
             pred_np = output_batch.squeeze().cpu().numpy()
+
+            # ---> DENORMALIZE HEIGHT BEFORE SAVING <---
+            # Convert normalized model outputs [0, 1.5] back to physical meters [0, 45]
+            pred_np[3] = pred_np[3] * HEIGHT_NORM_CONSTANT
 
             emb_path, tar_path = test_ds.file_pairs[i]
             core_id = _normalize_core_id(emb_path)

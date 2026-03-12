@@ -106,7 +106,7 @@ python assess.py
 ```bash
 python assess.py \
     --model-type decoder \
-    --model-path ./runs/geoai_decoder_run01/model_best.pth \
+    --model-path ./runs/geoai_decoder_run01/model_best_e1.pth \
     --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/terramind_emb_s2 \
     --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/patches_labels_10m \
     --output-dir ./runs/geoai_decoder_run01/assessment_results \
@@ -139,7 +139,7 @@ If you already trained a model and want to test that specific run, point `assess
 ```bash
 python assess.py \
     --model-type only_decoder \
-    --model-path /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/runs/geoai_decoder_run01/model_best.pth \
+    --model-path /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/runs/geoai_decoder_run01/model_best_e1.pth \
     --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/terramind_test_s2_emb \
     --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/test_labels \
     --output-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/runs/geoai_decoder_run01/assessment_results \
