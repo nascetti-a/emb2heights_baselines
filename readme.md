@@ -25,6 +25,7 @@ emb2heights_baselines/
 │   ├── dataset.py      # GeoTesseraDataset + embedding/label pairing
 │   └── losses.py       # ImprovedCompositeLoss (MAE, SSIM, Grad, Tversky)
 ├── train.py            # Training entrypoint (CLI-configurable)
+├── predict.py          # Inference entrypoint (writes GeoTIFF predictions)
 ├── assess.py           # Evaluation entrypoint (CLI-configurable)
 ├── readme.md
 └── runs/               # Auto-generated experiment outputs
@@ -45,7 +46,7 @@ Dataset folders are passed via CLI flags (recommended), or left to script defaul
 ## 🧠 Model & Loss Architecture
 * **Architecture**: selectable in `train.py` with `MODEL_TYPE`:
     * `lightunet`: lightweight encoder-decoder with skip connections.
-    * `decoder`: transposed-convolution decoder ported from `Decoder_easy.py`.
+    * `decoder`: transposed-convolution decoder.
     * `decoder_residual`: deeper decoder with residual blocks + global embedding skip fusion (recommended for high-channel embeddings).
     * `auto`: picks `decoder` when input channels are 768, otherwise `lightunet`.
 * **Output**: A 4-channel tensor: `[0: % Building, 1: % Veg, 2: % Water, 3: Normalized Height]`.
@@ -94,7 +95,24 @@ python train.py \
 
 **What happens:** The script will create a folder in `./runs/<EXPERIMENT_NAME>/`. It will save your hyperparameters to a text file, track validation loss, save the `model_best.pth` weights, and generate training curves and visual samples.
 
-### 2. Assessment
+### 2. Inference (`predict.py`)
+Use this step to generate aligned GeoTIFF predictions from a trained checkpoint.
+
+**Example: generate predictions**
+```bash
+python predict.py \
+    --model-type decoder \
+    --model-path ./runs/geoai_decoder_run01/model_best_e1.pth \
+    --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/terramind_test_s2_emb \
+    --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/test_labels \
+    --predictions-dir ./runs/geoai_decoder_run01/predictions \
+    --patch-size 16
+```
+
+**What happens:**
+`predict.py` loads the model checkpoint, runs inference on each aligned embedding/label pair, denormalizes height predictions back to meters (`pred[3] * HEIGHT_NORM_CONSTANT`), and saves `pred_<id>.tif` files.
+
+### 3. Assessment
 Assessment is also fully configurable from CLI.
 
 **Example A: assess with defaults**
@@ -128,11 +146,14 @@ python assess.py \
 **What happens:**
 The script evaluates the model on the unseen `test/` dataset. It automatically **un-normalizes** the height predictions to calculate real-world physical metrics. It outputs:
 * **mIoU**: Using Argmax competitive classification (winner-takes-all per pixel).
-* **Masked RMSE**: Calculates height error in **meters**, strictly isolated to where buildings or vegetation actually exist.
+* **Class-conditioned Height RMSE**:
+    * **RMSE Height (Build)**: computed on channel 3 only where the **ground-truth argmax class is Building** (with background thresholding).
+    * **RMSE Height (Veg)**: computed on channel 3 only where the **ground-truth argmax class is Vegetation** (with background thresholding).
+    * No water-height RMSE term is used in the final score.
 * **Violin Plots**: Shows the distribution of patch-wise performance.
 * **Hexbin Scatter Plots**: Shows regression accuracy ($R^2$) and bias up to the 95th percentile.
 
-### 3. Test a Trained Run
+### 4. Test a Trained Run
 If you already trained a model and want to test that specific run, point `assess.py` to the saved checkpoint.
 
 **Example: test `geoai_decoder_run01`**
@@ -152,6 +173,31 @@ Notes:
 - Use `model_best.pth` for best validation checkpoint, or `model_last.pth` for the final epoch checkpoint.
 - Set `--max-samples 0` to evaluate all test samples.
 - Results are written to `assessment_results/` (summary text + plots + sample visualizations).
+
+### 5. How `assess.py` Works
+`assess.py` evaluates prediction GeoTIFFs against ground-truth labels, assuming they are spatially aligned and share the same shape.
+
+1. **Pair matching**
+    - Loads all `*.tif` in `predictions/` and labels in `test-targets-dir`.
+    - Normalizes IDs (removing prefixes like `pred_`, `label_`, `gee_emb_`) and matches files by core ID.
+
+2. **Per-patch metrics**
+        - Computes class IoU for Building, Vegetation, and Water via argmax masks with a background threshold.
+        - Builds class masks from the **ground-truth** land-cover channels (not predicted classes).
+        - Computes two separate height RMSE metrics in meters on channel 3:
+            - `rmse_h_build` on ground-truth building pixels.
+            - `rmse_h_veg` on ground-truth vegetation pixels.
+
+3. **Challenge score aggregation**
+    - Converts RMSE to bounded scores with class ranges.
+    - Computes a weighted final score:
+      - `0.25*IoU_build + 0.15*IoU_water + 0.15*IoU_veg + 0.25*score_rmse_build + 0.20*score_rmse_veg`
+
+4. **Outputs written to `output-dir`**
+    - `test_summary_stats.txt` with all aggregated metrics.
+    - `metrics_distribution.png` (IoU/RMSE violin plots).
+    - `height_regression.png` (hexbin scatter + fit, with $R^2$ and bias).
+    - Qualitative visualizations `eval_<id>.png` for sampled patches.
 
 ---
 
