@@ -1,6 +1,6 @@
 # Emb2Heights: Urban Structure and Land Cover Prediction
 
-This repository trains a Lightweight U-Net to predict sub-pixel land cover percentages (Building, Vegetation, Water) and continuous structure heights (nDSM) directly from Earth Observation embeddings.
+This repository trains a model to predict sub-pixel land cover percentages (Building, Vegetation, Water) and continuous structure heights (nDSM) directly from Earth Observation embeddings.
 
 ## 🎯 Project Overview
 Predicting urban morphology from satellite imagery is challenging because structural footprints (like buildings) are sparse, and height metrics operate on a vastly different scale than land-cover probabilities. 
@@ -15,30 +15,39 @@ This project tackles these challenges using:
 
 ## 📂 Repository Structure
 
-The project has been refactored into a modular architecture for easy experimentation:
+The project is organized as follows:
 
-├── core/                       # Shared logic and classes
+```text
+emb2heights_baselines/
+├── core/
 │   ├── __init__.py
-│   ├── model.py                # LightUNet, DoubleConv, UpsampleBlock
-│   ├── dataset.py              # GeoTesseraDataset, pair matching, Normalization
-│   └── losses.py               # ImprovedCompositeLoss, Tversky, SSIM, Gradient Loss
-│
-├── train.py                    # Main training loop with experiment tracking
-├── assess.py                   # Comprehensive evaluation and visualization suite
-│
-├── data/                       # Training & Validation Data
-│   ├── gee_emb_aligned_v2/     # Input embeddings (gee_emb_*.tif)
-│   └── patches_labels_10m/     # Targets (label_*.tif)
-│
-└── test/                       # Holdout Test Data
-    ├── test_gee_emb/
-    └── test_patches_labels_10m/
+│   ├── model.py        # LightUNet + Decoder model factory
+│   ├── dataset.py      # GeoTesseraDataset + embedding/label pairing
+│   └── losses.py       # ImprovedCompositeLoss (MAE, SSIM, Grad, Tversky)
+├── train.py            # Training entrypoint (CLI-configurable)
+├── assess.py           # Evaluation entrypoint (CLI-configurable)
+├── readme.md
+└── runs/               # Auto-generated experiment outputs
+    └── <experiment_name>/
+        ├── model_best.pth
+        ├── model_last.pth
+        ├── loss_curve.png
+        ├── training_params.txt
+        ├── visualizations/
+        └── assessment_results/
+```
+
+Dataset folders are passed via CLI flags (recommended), or left to script defaults.
 
 
 ---
 
 ## 🧠 Model & Loss Architecture
-* **Architecture**: `LightUNet`. Uses transposed convolutions (Bilinear Upsample + Conv2D) to avoid checkerboard artifacts.
+* **Architecture**: selectable in `train.py` with `MODEL_TYPE`:
+    * `lightunet`: lightweight encoder-decoder with skip connections.
+    * `decoder`: transposed-convolution decoder ported from `Decoder_easy.py`.
+    * `decoder_residual`: deeper decoder with residual blocks + global embedding skip fusion (recommended for high-channel embeddings).
+    * `auto`: picks `decoder` when input channels are 768, otherwise `lightunet`.
 * **Output**: A 4-channel tensor: `[0: % Building, 1: % Veg, 2: % Water, 3: Normalized Height]`.
 * **Composite Loss Function**:
     * **MAE**: Background/Foreground split MAE.
@@ -51,14 +60,70 @@ The project has been refactored into a modular architecture for easy experimenta
 ## 🚀 How to Run
 
 ### 1. Training
-Open `train.py` and set your `EXPERIMENT_NAME` (e.g., `unet_run01`). Then run:
-python train.py
+You can run training directly from CLI (no file edits needed).
 
-**What happens:** The script will create a folder in `./runs/<EXPERIMENT_NAME>/`. It will save your hyperparameters to a text file, track validation loss, save the `unet_best.pth` weights, and generate training curves and visual samples.
+**Example A: default config**
+```bash
+python train.py
+```
+
+**Example B: train `decoder` on GeoAI S2 data**
+```bash
+python train.py \
+    --model-type decoder \
+    --train-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/terramind_emb_s2 \
+    --train-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/patches_labels_10m \
+    --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/terramind_emb_s2 \
+    --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/patches_labels_10m \
+    --experiment-name geoai_decoder_run01 \
+    --epochs 10 \
+    --batch-size 1 \
+    --patch-size 16
+```
+
+**`train.py` arguments**
+- `--model-type`: `auto` | `lightunet` | `decoder` | `decoder_residual` (also accepts legacy `decoder_easy` and aliases `decoder_res`, `decoder_deep`)
+- `--train-embeddings-dir`: path to training embedding `.tif` files
+- `--train-targets-dir`: path to training label `.tif` files
+- `--test-embeddings-dir`: path used for post-training visualization samples
+- `--test-targets-dir`: matching label path for visualization samples
+- `--experiment-name`: run folder name under `./runs/`
+- `--epochs`: number of training epochs
+- `--batch-size`: training/validation batch size
+- `--patch-size`: crop size used by dataset loader (train random crop, val/test center crop)
+
+**What happens:** The script will create a folder in `./runs/<EXPERIMENT_NAME>/`. It will save your hyperparameters to a text file, track validation loss, save the `model_best.pth` weights, and generate training curves and visual samples.
 
 ### 2. Assessment
-Update the `MODEL_PATH` in `assess.py` to point to your best `.pth` file, then run:
+Assessment is also fully configurable from CLI.
+
+**Example A: assess with defaults**
+```bash
 python assess.py
+```
+
+**Example B: assess a decoder checkpoint on GeoAI S2**
+```bash
+python assess.py \
+    --model-type decoder \
+    --model-path ./runs/geoai_decoder_run01/model_best_e1.pth \
+    --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/terramind_emb_s2 \
+    --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/train/patches_labels_10m \
+    --output-dir ./runs/geoai_decoder_run01/assessment_results \
+    --patch-size 16 \
+    --max-samples 200 \
+    --num-samples-viz 5
+```
+
+**`assess.py` arguments**
+- `--model-type`: `auto` | `lightunet` | `decoder` | `decoder_residual` (also accepts legacy `decoder_easy` and aliases `decoder_res`, `decoder_deep`)
+- `--model-path`: checkpoint `.pth` path
+- `--test-embeddings-dir`: path to evaluation embeddings
+- `--test-targets-dir`: path to evaluation labels
+- `--output-dir`: output folder for metrics and plots
+- `--num-samples-viz`: number of qualitative sample plots to save
+- `--patch-size`: crop size used by dataset loader during evaluation
+- `--max-samples`: evaluate only first `N` pairs (`0` = use all)
 
 **What happens:**
 The script evaluates the model on the unseen `test/` dataset. It automatically **un-normalizes** the height predictions to calculate real-world physical metrics. It outputs:
@@ -66,6 +131,27 @@ The script evaluates the model on the unseen `test/` dataset. It automatically *
 * **Masked RMSE**: Calculates height error in **meters**, strictly isolated to where buildings or vegetation actually exist.
 * **Violin Plots**: Shows the distribution of patch-wise performance.
 * **Hexbin Scatter Plots**: Shows regression accuracy ($R^2$) and bias up to the 95th percentile.
+
+### 3. Test a Trained Run
+If you already trained a model and want to test that specific run, point `assess.py` to the saved checkpoint.
+
+**Example: test `geoai_decoder_run01`**
+```bash
+python assess.py \
+    --model-type only_decoder \
+    --model-path /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/runs/geoai_decoder_run01/model_best_e1.pth \
+    --test-embeddings-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/terramind_test_s2_emb \
+    --test-targets-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/test/test_labels \
+    --output-dir /shared/home/vmarsocci/pangaea-bench2.0/data/geoai_challenge/runs/geoai_decoder_run01/assessment_results \
+    --patch-size 128 \
+    --max-samples 0 \
+    --num-samples-viz 10
+```
+
+Notes:
+- Use `model_best.pth` for best validation checkpoint, or `model_last.pth` for the final epoch checkpoint.
+- Set `--max-samples 0` to evaluate all test samples.
+- Results are written to `assessment_results/` (summary text + plots + sample visualizations).
 
 ---
 
